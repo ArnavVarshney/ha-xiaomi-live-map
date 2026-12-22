@@ -135,6 +135,8 @@ class LiveMap:
         return "0"
 
     def _delay(self, active: bool) -> float:
+        if self._failures:
+            return min(ERROR_MIN_INTERVAL * 2 ** min(self._failures - 1, 10), ERROR_MAX_INTERVAL)
         if active or time.monotonic() < self._active_until:
             if self.subs:
                 delay = self.opts.get(CONF_WATCH_INTERVAL, DEFAULT_WATCH_INTERVAL)
@@ -142,8 +144,6 @@ class LiveMap:
                 delay = self.opts.get(CONF_ACTIVE_INTERVAL, DEFAULT_ACTIVE_INTERVAL)
         else:
             delay = IDLE_VIEW_INTERVAL if self.subs else self.opts.get(CONF_IDLE_INTERVAL, DEFAULT_IDLE_INTERVAL)
-        if self._failures:
-            delay = max(delay, min(ERROR_MIN_INTERVAL * 2 ** min(self._failures - 1, 10), ERROR_MAX_INTERVAL))
         return delay
 
     async def _loop(self) -> None:
@@ -172,6 +172,10 @@ class LiveMap:
                     self.error = text
                     self._notify({})
             delay = self._delay(active)
+            if self._failures:
+                # The robot changes state often while it cleans. That must not turn a failure into rapid retries.
+                await asyncio.sleep(delay)
+                continue
             self._wake.clear()
             with suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), delay)

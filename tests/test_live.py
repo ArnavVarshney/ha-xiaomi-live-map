@@ -123,10 +123,15 @@ async def test_temporary_error_keeps_polling(
     for live._failures in (0, 1, 2, 3, 20):
         delays.append(live._delay(True))
     assert delays == [10, 15, 30, 60, 300]
+    # A robot that changes state does not cause extra attempts.
+    hass.states.async_set(VACUUM, "returning")
+    await hass.async_block_till_done()
+    assert len(vacuum.calls) == 1
     vacuum.error = None
     # The map is decoded in a thread, so wait for the update itself.
     updated = asyncio.Event()
     live.subscribe(lambda msg: updated.set() if msg["error"] is None else None, lambda: None)
+    await _poll(hass, freezer, 301)
     async with asyncio.timeout(10):
         await updated.wait()
     await hass.async_block_till_done()

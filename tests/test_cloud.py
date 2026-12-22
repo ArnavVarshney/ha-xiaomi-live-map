@@ -23,6 +23,7 @@ from custom_components.xiaomi_live_map.cloud import (
     _rc4,
     _signature,
     _signed_nonce,
+    encrypt_request,
 )
 
 from .conftest import ROBOT, SESSION
@@ -72,6 +73,7 @@ class FakeXiaomi:
             return response
         if path == "map":
             assert request.raw_path.endswith("/map?Signature=a%2Fb%3D")
+            assert "Content-Type" not in request.headers
             return web.Response(body=b"MAP")
         raise web.HTTPNotFound
 
@@ -157,6 +159,19 @@ def _client(http: LocalHttp, saved: list[Session] | None = None) -> XiaomiCloud:
     return XiaomiCloud(http, Session.from_dict(SESSION), saved.append if saved is not None else None)
 
 
+def test_signature_matches_a_known_client() -> None:
+    """Made with Xiaomi Cloud Map Extractor's own code, since the fake server shares this client's functions."""
+    data = '{"obj_name":"2000/123456789/0"}'
+    path = "/v2/home/get_interim_file_url_pro"
+    assert encrypt_request(path, data, "U0VDUkVULXNzZWN1cml0eQ==", "AAECAwQFBgcBwqKd") == {
+        "data": "f3NPHKeBb3Oew84Rhz3qnDZIL9TWZaa/2iFGWylU+A==",
+        "rc4_hash__": "SDdsLpWUOUW70oli0XiK4E1ReqzdPtTxmCkQSQ==",
+        "signature": "QnEDhowfRv5xG6Qgo5LbEjyg9A0=",
+        "ssecurity": "U0VDUkVULXNzZWN1cml0eQ==",
+        "_nonce": "AAECAwQFBgcBwqKd",
+    }
+
+
 async def test_qr_login_and_robots(http: LocalHttp, xiaomi: FakeXiaomi) -> None:
     cloud = XiaomiCloud(http)
     code = await cloud.start_qr_login()
@@ -202,9 +217,10 @@ async def test_refused_renewal_needs_a_login(http: LocalHttp, xiaomi: FakeXiaomi
         await _client(http).get_map(Robot(**ROBOT), "0")
 
 
+@pytest.mark.parametrize("status", [429, 503])
 @pytest.mark.parametrize("field", ["account_status", "sts_status"])
-async def test_failed_renewal_is_temporary(http: LocalHttp, xiaomi: FakeXiaomi, field: str) -> None:
-    setattr(xiaomi, field, 503)
+async def test_failed_renewal_is_temporary(http: LocalHttp, xiaomi: FakeXiaomi, field: str, status: int) -> None:
+    setattr(xiaomi, field, status)
     cloud = _client(http)
     with pytest.raises(CloudError) as err:
         await cloud.get_map(Robot(**ROBOT), "0")

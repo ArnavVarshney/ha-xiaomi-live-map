@@ -161,10 +161,10 @@ class XiaomiCloud:
     # ---------- HTTP ----------
 
     async def _request(self, method: str, url: str | URL, **kwargs: Any) -> tuple[ClientResponse, bytes]:
-        headers = {**self._headers, **kwargs.pop("headers", {})}
+        kwargs.setdefault("headers", self._headers)
         kwargs.setdefault("timeout", REQUEST_TIMEOUT)
         try:
-            async with self._http.request(method, url, headers=headers, **kwargs) as response:
+            async with self._http.request(method, url, **kwargs) as response:
                 return response, await response.read()
         except TimeoutError as err:
             raise CloudError("The Xiaomi cloud did not answer in time") from err
@@ -234,10 +234,10 @@ class XiaomiCloud:
         if not login.get("ssecurity") or not login.get("location"):
             raise AuthError("Xiaomi asks for a new login")
         response, _ = await self._request("GET", login["location"], cookies={"deviceId": self._client_id})
-        if response.status >= 500:
+        if response.status != 200:
             raise CloudError(f"The Xiaomi login server answered with HTTP {response.status}")
         tokens = [r.cookies["serviceToken"].value for r in (*response.history, response) if "serviceToken" in r.cookies]
-        if response.status != 200 or not tokens or not tokens[-1]:
+        if not tokens or not tokens[-1]:
             raise AuthError("Xiaomi asks for a new login")
         user_id = login.get("userId") or (old.user_id if old else None)
         if not user_id:
@@ -264,7 +264,7 @@ class XiaomiCloud:
                 raise AuthError("The Xiaomi login expired")
             _, login = await self._account(SERVICE_LOGIN, cookies={"userId": old.user_id, "passToken": old.pass_token})
             if login.get("code") != 0:
-                raise AuthError("The Xiaomi login expired")
+                raise AuthError(f"The Xiaomi login expired (code {login.get('code')})")
             session = await self._open_session(login, old)
             _LOGGER.debug("Renewed the Xiaomi session")
             if self._on_session:
@@ -307,6 +307,7 @@ class XiaomiCloud:
             params=encrypt_request(path, json.dumps(data, separators=(",", ":")), session.ssecurity, nonce),
             cookies=cookies,
             headers={
+                **self._headers,
                 "Accept-Encoding": "identity",
                 "x-xiaomi-protocal-flag-cli": "PROTOCAL-HTTP2",
                 "MIOT-ENCRYPT-ALGORITHM": "ENCRYPT-RC4",
@@ -371,8 +372,8 @@ class XiaomiCloud:
         answer = await self._call(robot.server, "/v2/home/get_interim_file_url_pro", request)
         if not (url := (answer.get("result") or {}).get("url")):
             raise CloudError("The Xiaomi cloud has no map for this robot")
-        # The URL is signed as it is: keep it from being encoded again.
-        response, raw = await self._request("GET", URL(url, encoded=True))
+        # The URL is signed as it is: do not encode it again, and send no headers the signature does not cover.
+        response, raw = await self._request("GET", URL(url, encoded=True), headers={})
         if response.status != 200 or not raw:
-            raise CloudError("Could not download the map from the Xiaomi cloud")
+            raise CloudError(f"Could not download the map from the Xiaomi cloud (HTTP {response.status})")
         return raw
