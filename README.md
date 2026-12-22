@@ -32,17 +32,18 @@ paths drawn as it cleans. Tap rooms on the map and start a clean from the card.
 Xiaomi robots upload an encrypted map file to the Xiaomi cloud every few seconds while they clean. The map, robot
 position, path and per-point vacuum/mop mode are all in that file.
 
-[Xiaomi Cloud Map Extractor](https://github.com/PiotrMachowski/Home-Assistant-custom-components-Xiaomi-Cloud-Map-Extractor)
-already logs in to the Xiaomi cloud and finds your robot. This integration reuses that session to download the live
-map file on its own schedule. It decrypts the file and streams a compact version to the card over Home Assistant's
-websocket API. It needs no extra credentials and creates no entities. The card is served by the integration, so there
-is no dashboard resource to add.
+The integration logs in to your Xiaomi account with a QR code, finds your robot and downloads its live map file on its
+own schedule. It decrypts the file and streams a compact version to the card over Home Assistant's websocket API. It
+creates no entities. The card is served by the integration, so there is no dashboard resource to add.
+
+Your password is never asked for. The login leaves session tokens, which are stored in the integration's config entry
+in Home Assistant and sent only to Xiaomi. When Xiaomi drops the session, the integration renews it on its own. Home
+Assistant asks you to log in again only if Xiaomi refuses the renewal, for example after a password change.
 
 ## Requirements
 
-- Home Assistant 2025.2 or newer.
-- [Xiaomi Cloud Map Extractor](https://github.com/PiotrMachowski/Home-Assistant-custom-components-Xiaomi-Cloud-Map-Extractor)
-  **v3** (tested with v3.0.0-alpha-24), set up for your robot.
+- Home Assistant 2025.8 or newer.
+- A Xiaomi account that has the robot, or that the robot's home is shared with.
 - A Xiaomi-platform robot, with a model id starting with `xiaomi.vacuum.`.
 
 ### Tested robots
@@ -55,6 +56,12 @@ Other `xiaomi.vacuum.*` robots that upload the same JSON grid map should work. I
 *"not in the JSON grid format"* or a decrypt error. Please open an issue and attach the integration's diagnostics:
 they contain the map file's field names and point counts, but no coordinates or room names. Roborock, Dreame, Viomi
 and Roidmi robots use different formats and are not supported.
+
+### Updating from version 1
+
+Version 1 borrowed the login of Xiaomi Cloud Map Extractor. Version 2 has its own, so after the update Home Assistant
+asks you to log in to Xiaomi once. Your settings, cards and the last clean are kept. You can then remove Xiaomi Cloud
+Map Extractor if you use it for nothing else.
 
 ## Installation
 
@@ -71,14 +78,15 @@ Copy `custom_components/xiaomi_live_map` into your `config/custom_components/` f
 ## Setup
 
 1. **Settings → Devices & services → Add integration → Xiaomi Live Map.**
-2. Pick your robot (its Xiaomi Cloud Map Extractor entry). These optional entities are recommended:
+2. Scan the QR code with the Mi Home app, or open the link below it and log in with your browser.
+3. Pick your robot. These optional entities are recommended:
    - **Vacuum entity**: makes the map switch to fast updates the moment a clean starts.
    - **Job active entity**: an on/off entity that stays on for the whole job, including mop-washing trips to the dock.
      Without it, those trips look like the end of the clean and the map slows down. The map still keeps updating
      quickly for 2 minutes after the robot stops.
    - **Map name entity**: only needed if your robot's live map object is not named `0`. Use a sensor whose state
      looks like `{"obj_name": "<user>/<device>/<name>"}`, such as the map object name sensor that Xiaomi Home creates for some robots.
-3. Add the card to a dashboard. It is listed as **Xiaomi Live Map** in the card picker, or use YAML:
+4. Add the card to a dashboard. It is listed as **Xiaomi Live Map** in the card picker, or use YAML:
 
 ```yaml
 type: custom:xiaomi-live-map-card
@@ -152,9 +160,9 @@ The card shows problems as an orange chip:
 
 | Message | Fix |
 | --- | --- |
-| *Xiaomi Cloud Map Extractor is not loaded* | Check that integration's entry. It must be loaded and logged in. |
-| *Xiaomi cloud session expired* | Reconfigure Xiaomi Cloud Map Extractor and log in again. |
-| *This version of Xiaomi Cloud Map Extractor is not supported* | Install the v3 line of the extractor. |
+| *Xiaomi Live Map is not running* | Open **Settings → Devices & services**. The integration needs a login or shows an error. |
+| *The Xiaomi login expired* | Xiaomi refused to renew the session. Log in again under **Settings → Devices & services**. |
+| *The Xiaomi cloud has no map for this robot* | Run a clean once. If it stays, set the **Map name entity**. |
 | *The Xiaomi cloud did not answer in time* | Usually temporary. The map catches up on the next update. |
 | *Could not decrypt the map file* or *not in the JSON grid format* | Your model is not supported yet. Please open an issue with diagnostics. |
 
@@ -184,7 +192,7 @@ xdg-open "dev/demo.html?m=live"   # or ?m=last
 ## Credits
 
 - [Xiaomi Cloud Map Extractor](https://github.com/PiotrMachowski/Home-Assistant-custom-components-Xiaomi-Cloud-Map-Extractor)
-  by Piotr Machowski for the Xiaomi cloud login and map download.
+  by Piotr Machowski (MIT). The Xiaomi cloud login and request signing are ported from it.
 - [vacuum-map-parser-xiaomi](https://pypi.org/project/vacuum-map-parser-xiaomi/) for the map decryption.
 
 This project is not affiliated with Xiaomi.

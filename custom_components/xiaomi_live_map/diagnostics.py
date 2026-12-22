@@ -7,21 +7,14 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from . import LiveMapConfigEntry
-from .const import CONF_SOURCE
-from .source import SourceError, get_source
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: LiveMapConfigEntry) -> dict[str, Any]:
     live = entry.runtime_data
-    try:
-        source = get_source(hass, entry.data[CONF_SOURCE])
-        model, connector = source.model, type(source.connector).__name__
-    except SourceError as err:
-        model, connector = None, str(err)
     base = live.base or {}
     return {
         "options": dict(entry.options),
-        "source": {"model": model, "connector": connector},
+        "robot": {"model": live.robot_info.model, "server": live.robot_info.server},
         "state": {
             "error": live.error,
             "active": live.active(),

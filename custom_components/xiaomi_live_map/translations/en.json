@@ -1,11 +1,11 @@
 {
   "config": {
     "step": {
-      "user": {
-        "title": "Xiaomi Live Map",
-        "description": "Pick the robot. The map is read through the Xiaomi cloud session of Xiaomi Cloud Map Extractor. The entities are optional and make the map faster and smarter.",
+      "robot": {
+        "title": "Pick the robot",
+        "description": "The entities are optional and make the map faster and smarter.",
         "data": {
-          "source_entry_id": "Robot (Xiaomi Cloud Map Extractor entry)",
+          "robot": "Robot",
           "vacuum_entity": "Vacuum entity",
           "active_entity": "Job active entity",
           "map_name_entity": "Map name entity"
@@ -15,15 +15,25 @@
           "active_entity": "Optional on/off entity that is on for the whole job, including mop-washing breaks at the dock.",
           "map_name_entity": "Optional sensor holding the live map object name (JSON with an obj_name ending in the map name). Without it the map named 0 is read, which is right for most robots."
         }
+      },
+      "qr_failed": {
+        "title": "Not logged in",
+        "description": "The login was not approved in time, or Xiaomi refused it. Submit to get a new QR code."
+      },
+      "reauth_confirm": {
+        "title": "Log in to Xiaomi again",
+        "description": "The map needs a new login to your Xiaomi account. Your settings and the last clean are kept."
       }
     },
-    "error": {
-      "unknown_source": "That map extractor entry no longer exists.",
-      "unsupported_model": "Only Xiaomi-platform robots (models starting with xiaomi.vacuum.) are supported."
+    "progress": {
+      "wait_for_login": "Scan this code with the Mi Home app, or [log in with your browser]({link}). The code is valid for 5 minutes.\n\n![QR code]({qr_image})"
     },
     "abort": {
-      "no_source": "Set up Xiaomi Cloud Map Extractor (v3) for your robot first.",
-      "already_configured": "Every robot from Xiaomi Cloud Map Extractor already has a live map."
+      "already_configured": "Every supported robot of this account already has a live map.",
+      "cannot_connect": "The Xiaomi cloud could not be reached or sent an unexpected answer. Try again later.",
+      "no_robots": "This account has no supported robot. Only Xiaomi-platform robots (models starting with xiaomi.vacuum.) work.",
+      "wrong_account": "That is a different Xiaomi account. Log in with the account this map was set up with.",
+      "reauth_successful": "Logged in again."
     }
   },
   "options": {

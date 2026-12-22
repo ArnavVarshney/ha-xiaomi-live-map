@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 import json
 
@@ -13,9 +14,10 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 from pytest_homeassistant_custom_component.components.diagnostics import get_diagnostics_for_config_entry
 from pytest_homeassistant_custom_component.typing import ClientSessionGenerator, WebSocketGenerator
 
-from custom_components.xiaomi_live_map.const import CARD_URL, DOMAIN
+from custom_components.xiaomi_live_map.cloud import AuthError, CloudError, Session
+from custom_components.xiaomi_live_map.const import CARD_URL, CONF_ROBOT, CONF_SESSION, DOMAIN
 
-from .conftest import VACUUM, FakeVacuumConnector
+from .conftest import ROBOT, SESSION, VACUUM, FakeMaps
 from .synthetic import make_map
 
 
@@ -34,7 +36,7 @@ async def test_subscribe_streams_snapshot_then_deltas(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     live_entry: MockConfigEntry,
-    vacuum: FakeVacuumConnector,
+    vacuum: FakeMaps,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     hass.states.async_set(VACUUM, "cleaning")
@@ -67,7 +69,7 @@ async def test_finished_clean_is_kept(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     live_entry: MockConfigEntry,
-    vacuum: FakeVacuumConnector,
+    vacuum: FakeMaps,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     vacuum.set_map(make_map(path_points=200))
@@ -89,7 +91,7 @@ async def test_errors_are_reported_and_recover(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     live_entry: MockConfigEntry,
-    vacuum: FakeVacuumConnector,
+    vacuum: FakeMaps,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     vacuum.raw = b"not a map"
@@ -108,13 +110,68 @@ async def test_errors_are_reported_and_recover(
     assert fixed["base"]
 
 
-async def test_source_not_loaded(hass: HomeAssistant, live_entry: MockConfigEntry, source_entry) -> None:
-    source_entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
+async def test_temporary_error_keeps_polling(
+    hass: HomeAssistant, live_entry: MockConfigEntry, vacuum: FakeMaps, freezer: FrozenDateTimeFactory
+) -> None:
+    vacuum.error = CloudError("The Xiaomi cloud did not answer in time")
+    hass.states.async_set(VACUUM, "cleaning")
     await _setup(hass, live_entry)
-    assert live_entry.runtime_data.error == "Xiaomi Cloud Map Extractor is not loaded"
+    assert live_entry.runtime_data.error == "The Xiaomi cloud did not answer in time"
+    assert not hass.config_entries.flow.async_progress()
+    live = live_entry.runtime_data
+    delays = []
+    for live._failures in (0, 1, 2, 3, 20):
+        delays.append(live._delay(True))
+    assert delays == [10, 15, 30, 60, 300]
+    vacuum.error = None
+    # The map is decoded in a thread, so wait for the update itself.
+    updated = asyncio.Event()
+    live.subscribe(lambda msg: updated.set() if msg["error"] is None else None, lambda: None)
+    async with asyncio.timeout(10):
+        await updated.wait()
+    await hass.async_block_till_done()
+    assert live._failures == 0
 
 
-async def test_map_name_entity(hass: HomeAssistant, live_entry: MockConfigEntry, vacuum: FakeVacuumConnector) -> None:
+async def test_dead_login_asks_once_and_stops(
+    hass: HomeAssistant, live_entry: MockConfigEntry, vacuum: FakeMaps, freezer: FrozenDateTimeFactory
+) -> None:
+    vacuum.error = AuthError("The Xiaomi login expired")
+    await _setup(hass, live_entry)
+    await _poll(hass, freezer, 1000)
+    assert vacuum.calls == ["0"]
+    assert [f["context"]["source"] for f in hass.config_entries.flow.async_progress()] == ["reauth"]
+    assert "log in again" in live_entry.runtime_data.error
+
+
+async def test_renewed_session_is_stored_without_reload(hass: HomeAssistant, live_entry: MockConfigEntry) -> None:
+    await _setup(hass, live_entry)
+    live = live_entry.runtime_data
+    live._save_session(Session.from_dict({**SESSION, "service_token": "renewed"}))
+    await hass.async_block_till_done()
+    assert live_entry.data[CONF_SESSION]["service_token"] == "renewed"
+    assert live_entry.data[CONF_ROBOT] == ROBOT
+    assert live_entry.runtime_data is live
+
+
+async def test_migrate_from_version_1(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, vacuum: FakeMaps
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id="old", data={"source_entry_id": "old"}, options={"vacuum_entity": VACUUM}
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert (entry.version, entry.state) == (2, ConfigEntryState.SETUP_ERROR)
+    assert entry.options == {"vacuum_entity": VACUUM}
+    assert [f["context"]["source"] for f in hass.config_entries.flow.async_progress()] == ["reauth"]
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": f"{DOMAIN}/subscribe"})
+    assert (await client.receive_json())["error"]["code"] == "not_loaded"
+
+
+async def test_map_name_entity(hass: HomeAssistant, live_entry: MockConfigEntry, vacuum: FakeMaps) -> None:
     hass.config_entries.async_update_entry(live_entry, options={"map_name_entity": "sensor.map"})
     hass.states.async_set("sensor.map", json.dumps({"obj_name": "123/456/7"}))
     await _setup(hass, live_entry)
@@ -159,7 +216,8 @@ async def test_diagnostics(
     assert await async_setup_component(hass, "diagnostics", {})
     await _setup(hass, live_entry)
     diag = await get_diagnostics_for_config_entry(hass, hass_client, live_entry)
-    assert diag["source"]["model"] == "xiaomi.vacuum.test01"
+    assert diag["robot"]["model"] == "xiaomi.vacuum.test01"
     assert diag["map"]["rooms"] == 5
     assert diag["last_file"]["path_points"] == 40
     assert "Kitchen" not in json.dumps(diag)
+    assert "SECRET" not in json.dumps(diag)

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.0
+
+- Own Xiaomi login with a QR code. Xiaomi Cloud Map Extractor is no longer needed.
+- Sessions that Xiaomi drops early are renewed without a new login. Home Assistant asks for one only when Xiaomi refuses
+  the renewal.
+- Failed updates are retried after 15 s, then more slowly, up to every 5 minutes.
+- **After updating:** log in to Xiaomi once when Home Assistant asks. Settings, cards and the last clean are kept.
+- Needs Home Assistant 2025.8 or newer.
+
 ## 1.0.1
 
 - Brand icon shipped with the integration (shown in Home Assistant 2026.3 and newer).

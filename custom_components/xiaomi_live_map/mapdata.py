@@ -16,7 +16,7 @@ class UnsupportedMapError(Exception):
 
 
 def decode(raw: bytes, model: str, did: str) -> dict[str, Any]:
-    """Decrypt the cloud map file, the same way Xiaomi Cloud Map Extractor's Xiaomi connector does."""
+    """Decrypt the cloud map file, which is encrypted with a key made from the model and device id."""
     from vacuum_map_parser_xiaomi.aes_decryptor import decrypt  # noqa: PLC0415 - heavy import, only when needed
 
     # Older firmware wraps the encrypted bytes in {"data": "<base64>"}; newer firmware sends them as they are.

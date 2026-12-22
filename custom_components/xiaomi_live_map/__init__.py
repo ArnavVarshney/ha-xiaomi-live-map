@@ -1,7 +1,7 @@
 """Xiaomi Live Map: live robot position and cleaning path for Xiaomi vacuums, drawn by a dashboard card.
 
-Reuses the Xiaomi cloud session of the Xiaomi Cloud Map Extractor integration, reads the robot's live map file often
-while it cleans, and pushes changes to the card over the websocket API. The integration also serves the card."""
+Logs in to the Xiaomi cloud, reads the robot's live map file often while it cleans, and pushes changes to the card over
+the websocket API. The integration also serves the card."""
 
 from __future__ import annotations
 
@@ -12,12 +12,13 @@ from homeassistant.components import websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 import voluptuous as vol
 
-from .const import CARD_URL, DOMAIN
+from .const import CARD_URL, CONF_SESSION, DOMAIN
 from .manager import LiveMap
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -39,16 +40,22 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: LiveMapConfigEntry) -> bool:
-    live = LiveMap(hass, entry)
-    entry.runtime_data = live
-    await live.async_start()
-    entry.async_on_unload(entry.add_update_listener(_async_reload))
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Version 1 used the login of another integration. Keep the entry and its options, and ask for a login."""
+    if entry.version > 2:
+        return False
+    if entry.version == 1:
+        hass.config_entries.async_update_entry(entry, data={}, unique_id=None, version=2)
     return True
 
 
-async def _async_reload(hass: HomeAssistant, entry: LiveMapConfigEntry) -> None:
-    await hass.config_entries.async_reload(entry.entry_id)
+async def async_setup_entry(hass: HomeAssistant, entry: LiveMapConfigEntry) -> bool:
+    if CONF_SESSION not in entry.data:
+        raise ConfigEntryAuthFailed("Log in to Xiaomi")
+    live = LiveMap(hass, entry)
+    entry.runtime_data = live
+    await live.async_start()
+    return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: LiveMapConfigEntry) -> bool:
@@ -60,9 +67,15 @@ async def async_unload_entry(hass: HomeAssistant, entry: LiveMapConfigEntry) -> 
 @callback
 def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """Stream map updates. `entry_id` is needed only when more than one robot is set up."""
-    entries = [e for e in hass.config_entries.async_entries(DOMAIN) if e.state is ConfigEntryState.LOADED]
+    configured = hass.config_entries.async_entries(DOMAIN)
     if entry_id := msg.get("entry_id"):
-        entries = [e for e in entries if e.entry_id == entry_id]
+        configured = [e for e in configured if e.entry_id == entry_id]
+    entries = [e for e in configured if e.state is ConfigEntryState.LOADED]
+    if configured and not entries:
+        connection.send_error(
+            msg["id"], "not_loaded", "Xiaomi Live Map is not running: check Settings → Devices & services"
+        )
+        return
     if not entries:
         connection.send_error(
             msg["id"], "not_found", "No Xiaomi Live Map is set up" + (" with that entry_id" if entry_id else "")

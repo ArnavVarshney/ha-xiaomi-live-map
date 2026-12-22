@@ -13,30 +13,32 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
 
 from . import mapdata
+from .cloud import AuthError, CloudError, Robot, Session, XiaomiCloud
 from .const import (
     ACTIVE_STATES,
     CONF_ACTIVE_ENTITY,
     CONF_ACTIVE_INTERVAL,
     CONF_IDLE_INTERVAL,
     CONF_MAP_NAME_ENTITY,
-    CONF_SOURCE,
+    CONF_ROBOT,
+    CONF_SESSION,
     CONF_VACUUM_ENTITY,
     CONF_WATCH_INTERVAL,
     DEFAULT_ACTIVE_INTERVAL,
     DEFAULT_IDLE_INTERVAL,
     DEFAULT_WATCH_INTERVAL,
     DOMAIN,
-    DOWNLOAD_TIMEOUT,
+    ERROR_MAX_INTERVAL,
     ERROR_MIN_INTERVAL,
     IDLE_VIEW_INTERVAL,
     LINGER,
     MIN_JOB_POINTS,
 )
-from .source import SourceError, get_source
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,7 +51,11 @@ class LiveMap:
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
         self.entry = entry
-        self.opts = {**entry.data, **entry.options}
+        self.opts = entry.options
+        self.robot_info = Robot(**entry.data[CONF_ROBOT])
+        self.cloud = XiaomiCloud(
+            async_create_clientsession(hass), Session.from_dict(entry.data[CONF_SESSION]), self._save_session
+        )
         self.subs: dict[Subscriber, Callable[[], None]] = {}
         self.rev = 0
         self.base: dict[str, Any] | None = None
@@ -62,6 +68,7 @@ class LiveMap:
         self.updated: float | None = None
         self.summary: dict[str, Any] | None = None
         self._raw_hash: str | None = None
+        self._failures = 0
         self._wake = asyncio.Event()
         self._active_until = 0.0
         self._sent_active: bool | None = None
@@ -75,6 +82,12 @@ class LiveMap:
         if watch:
             self.entry.async_on_unload(async_track_state_change_event(self.hass, watch, self._state_changed))
         self.entry.async_create_background_task(self.hass, self._loop(), f"{DOMAIN} poll {self.entry.title}")
+
+    @callback
+    def _save_session(self, session: Session) -> None:
+        self.hass.config_entries.async_update_entry(
+            self.entry, data={**self.entry.data, CONF_SESSION: session.as_dict()}
+        )
 
     @callback
     def _state_changed(self, _event: Event[EventStateChangedData]) -> None:
@@ -129,19 +142,30 @@ class LiveMap:
                 delay = self.opts.get(CONF_ACTIVE_INTERVAL, DEFAULT_ACTIVE_INTERVAL)
         else:
             delay = IDLE_VIEW_INTERVAL if self.subs else self.opts.get(CONF_IDLE_INTERVAL, DEFAULT_IDLE_INTERVAL)
-        return max(delay, ERROR_MIN_INTERVAL) if self.error else delay
+        if self._failures:
+            delay = max(delay, min(ERROR_MIN_INTERVAL * 2 ** min(self._failures - 1, 10), ERROR_MAX_INTERVAL))
+        return delay
 
     async def _loop(self) -> None:
         while True:
             active = self.active()
             try:
                 await self.refresh(active)
+                self._failures = 0
             except asyncio.CancelledError:
                 raise
+            except AuthError as err:
+                # Only the user can fix this. A new login reloads the entry, which starts a new loop.
+                _LOGGER.warning("Map updates stopped: %s", err)
+                self.error = f"{err}: log in again under Settings → Devices & services"
+                self._notify({})
+                self.entry.async_start_reauth(self.hass)
+                return
             except Exception as err:
+                self._failures += 1
                 text = str(err) or type(err).__name__
                 if text != self.error:
-                    if isinstance(err, (SourceError, mapdata.UnsupportedMapError, TimeoutError)):
+                    if isinstance(err, (CloudError, mapdata.UnsupportedMapError)):
                         _LOGGER.warning("Map update failed: %s", text)
                     else:
                         _LOGGER.exception("Unexpected error updating the map")
@@ -153,13 +177,7 @@ class LiveMap:
                 await asyncio.wait_for(self._wake.wait(), delay)
 
     async def refresh(self, active: bool) -> None:
-        source = get_source(self.hass, self.entry.data[CONF_SOURCE])
-        try:
-            raw = await asyncio.wait_for(source.connector.get_raw_map_data(self._map_name()), DOWNLOAD_TIMEOUT)
-        except TimeoutError as err:
-            raise TimeoutError("The Xiaomi cloud did not answer in time") from err
-        if not raw:
-            raise SourceError("Could not download the map from the Xiaomi cloud")
+        raw = await self.cloud.get_map(self.robot_info, self._map_name())
         digest = hashlib.sha1(raw).hexdigest()
         if digest == self._raw_hash:
             if self.error or active != self._sent_active:
@@ -167,7 +185,7 @@ class LiveMap:
                 self._notify({})
             return
         new, self.summary = await self.hass.async_add_executor_job(
-            mapdata.decode_and_build, raw, source.model, source.device_id
+            mapdata.decode_and_build, raw, self.robot_info.model, self.robot_info.device_id
         )
         self._raw_hash = digest
         self.error = None

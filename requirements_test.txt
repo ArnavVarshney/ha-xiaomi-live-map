@@ -1,2 +1,3 @@
-pytest-homeassistant-custom-component
+pytest-homeassistant-custom-component==0.13.375
+habluetooth==7.1.2  # the version that Home Assistant 2026.10 pins; newer ones break its test fixtures
 vacuum-map-parser-xiaomi==0.1.3
