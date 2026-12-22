@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 import hashlib
 import json
@@ -33,6 +33,8 @@ ACCOUNT = "https://account.xiaomi.com"
 SERVICE_LOGIN = f"{ACCOUNT}/pass/serviceLogin?sid=xiaomiio&_json=true"
 QR_LOGIN = f"{ACCOUNT}/longPolling/loginUrl"
 REQUEST_TIMEOUT = ClientTimeout(total=15)
+# The cloud normally answers within a second, but now and then a request stalls. Asking again is faster than waiting.
+MAP_TIMEOUTS = (ClientTimeout(total=5), ClientTimeout(total=5), REQUEST_TIMEOUT)
 QR_TIMEOUT = ClientTimeout(total=300)  # Xiaomi keeps a QR code valid for 300 s
 
 # The API reports a dead session with HTTP 401/403, or with HTTP 200 and one of these messages.
@@ -41,6 +43,10 @@ AUTH_MESSAGES = ("servicetoken_expired", "auth err", "invalid signature")
 
 class CloudError(Exception):
     """The Xiaomi cloud did not do what was asked. Usually temporary. The message is shown to the user."""
+
+
+class CloudTimeoutError(CloudError):
+    """No answer in time."""
 
 
 class AuthError(CloudError):
@@ -84,6 +90,16 @@ class QrCode:
     image: bytes
     link: str
     poll_url: str
+
+
+async def _first_answer[T](timeouts: tuple[ClientTimeout, ...], ask: Callable[[ClientTimeout], Awaitable[T]]) -> T:
+    """Ask again after each timeout but the last. Other errors are not retried."""
+    for timeout in timeouts[:-1]:
+        try:
+            return await ask(timeout)
+        except CloudTimeoutError:
+            _LOGGER.debug("No answer within %s s, asking again", timeout.total)
+    return await ask(timeouts[-1])
 
 
 def _text(alphabet: str, length: int) -> str:
@@ -167,7 +183,7 @@ class XiaomiCloud:
             async with self._http.request(method, url, **kwargs) as response:
                 return response, await response.read()
         except TimeoutError as err:
-            raise CloudError("The Xiaomi cloud did not answer in time") from err
+            raise CloudTimeoutError("The Xiaomi cloud did not answer in time") from err
         except ClientError as err:
             # The text of a ClientError can hold the URL, and login URLs are secrets.
             raise CloudError(f"Could not reach the Xiaomi cloud ({type(err).__name__})") from None
@@ -272,21 +288,31 @@ class XiaomiCloud:
 
     # ---------- API ----------
 
-    async def _call(self, server: str, path: str, data: dict[str, Any]) -> dict[str, Any]:
+    async def _call(
+        self,
+        server: str,
+        path: str,
+        data: dict[str, Any],
+        timeouts: tuple[ClientTimeout, ...] = (REQUEST_TIMEOUT,),
+    ) -> dict[str, Any]:
         """Call the API. A rejected session is renewed once."""
         if self.session is None:
             raise AuthError("Not logged in to Xiaomi")
         used = self.session.service_token
+
+        async def ask(limit: ClientTimeout) -> dict[str, Any]:
+            return await self._call_once(server, path, data, limit)
+
         try:
-            return await self._call_once(server, path, data)
+            return await _first_answer(timeouts, ask)
         except _TokenRejectedError:
             await self._renew(used)
         try:
-            return await self._call_once(server, path, data)
+            return await _first_answer(timeouts, ask)
         except _TokenRejectedError as err:
             raise AuthError("Xiaomi rejects the renewed login") from err
 
-    async def _call_once(self, server: str, path: str, data: dict[str, Any]) -> dict[str, Any]:
+    async def _call_once(self, server: str, path: str, data: dict[str, Any], limit: ClientTimeout) -> dict[str, Any]:
         session = self.session
         assert session is not None
         host = "api.io.mi.com" if server == "cn" else f"{server}.api.io.mi.com"
@@ -306,6 +332,7 @@ class XiaomiCloud:
             f"https://{host}/app{path}",
             params=encrypt_request(path, json.dumps(data, separators=(",", ":")), session.ssecurity, nonce),
             cookies=cookies,
+            timeout=limit,
             headers={
                 **self._headers,
                 "Accept-Encoding": "identity",
@@ -369,11 +396,14 @@ class XiaomiCloud:
     async def get_map(self, robot: Robot, map_name: str) -> bytes:
         """Download the robot's map file. It is still encrypted."""
         request = {"obj_name": f"{robot.owner_id}/{robot.device_id}/{map_name}"}
-        answer = await self._call(robot.server, "/v2/home/get_interim_file_url_pro", request)
+        answer = await self._call(robot.server, "/v2/home/get_interim_file_url_pro", request, MAP_TIMEOUTS)
         if not (url := (answer.get("result") or {}).get("url")):
             raise CloudError("The Xiaomi cloud has no map for this robot")
         # The URL is signed as it is: do not encode it again, and send no headers the signature does not cover.
-        response, raw = await self._request("GET", URL(url, encoded=True), headers={})
+        file_url = URL(url, encoded=True)
+        response, raw = await _first_answer(
+            MAP_TIMEOUTS, lambda timeout: self._request("GET", file_url, headers={}, timeout=timeout)
+        )
         if response.status != 200 or not raw:
             raise CloudError(f"Could not download the map from the Xiaomi cloud (HTTP {response.status})")
         return raw

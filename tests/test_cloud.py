@@ -9,7 +9,7 @@ import json
 import logging
 from typing import Any
 
-from aiohttp import ClientSession, CookieJar, web
+from aiohttp import ClientSession, ClientTimeout, CookieJar, web
 from aiohttp.test_utils import TestServer
 import pytest
 from yarl import URL
@@ -40,12 +40,19 @@ class FakeXiaomi:
         self.account_status = 200
         self.sts_status = 200
         self.renewals = 0
+        self.stalls: dict[str, int] = {}  # how many requests with this end of the path get no answer
+        self.seen: list[str] = []
         self.api_calls: list[tuple[str, str, dict]] = []
         self.app = web.Application()
         self.app.router.add_route("*", "/{host}/{path:.*}", self.handle)
 
     async def handle(self, request: web.Request) -> web.StreamResponse:  # noqa: PLR0911
         host, path = request.match_info["host"], request.match_info["path"]
+        self.seen.append(path)
+        for end in self.stalls:
+            if path.endswith(end) and self.stalls[end]:
+                self.stalls[end] -= 1
+                await asyncio.sleep(1)
         if host.endswith("api.io.mi.com") and path.startswith("app/"):
             return self.api(request, host, path.removeprefix("app"))
         if path == "pass/serviceLogin":
@@ -227,6 +234,33 @@ async def test_failed_renewal_is_temporary(http: LocalHttp, xiaomi: FakeXiaomi, 
     assert not isinstance(err.value, AuthError)
     setattr(xiaomi, field, 200)
     assert await cloud.get_map(Robot(**ROBOT), "0") == b"MAP"
+
+
+@pytest.fixture
+def short_timeouts(monkeypatch: pytest.MonkeyPatch) -> None:
+    short = ClientTimeout(total=0.1)
+    monkeypatch.setattr("custom_components.xiaomi_live_map.cloud.MAP_TIMEOUTS", (short, short, short))
+    monkeypatch.setattr("custom_components.xiaomi_live_map.cloud.REQUEST_TIMEOUT", short)
+
+
+@pytest.mark.parametrize("end", ["get_interim_file_url_pro", "map"])
+async def test_stalled_map_request_is_repeated(
+    http: LocalHttp, xiaomi: FakeXiaomi, short_timeouts: None, end: str
+) -> None:
+    cloud = _client(http)
+    xiaomi.stalls = {end: 2}
+    assert await cloud.get_map(Robot(**ROBOT), "0") == b"MAP"
+    xiaomi.stalls = {end: 3}
+    with pytest.raises(CloudError, match="in time") as err:
+        await cloud.get_map(Robot(**ROBOT), "0")
+    assert not isinstance(err.value, AuthError)
+
+
+async def test_stalled_login_request_is_not_repeated(http: LocalHttp, xiaomi: FakeXiaomi, short_timeouts: None) -> None:
+    xiaomi.stalls = {"serviceLogin": 1}
+    with pytest.raises(CloudError, match="in time"):
+        await _client(http).get_map(Robot(**ROBOT), "0")
+    assert xiaomi.seen.count("pass/serviceLogin") == 1
 
 
 async def test_no_map_and_no_connection(http: LocalHttp, xiaomi: FakeXiaomi) -> None:

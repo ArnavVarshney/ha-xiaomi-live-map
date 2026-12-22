@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.1
+
+- Map requests that stall are repeated after 5 s, which shortens pauses of the live map when the Xiaomi cloud is slow.
+
 ## 2.0.0
 
 - Own Xiaomi login with a QR code. Xiaomi Cloud Map Extractor is no longer needed.
