@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.2
+
+- Drives without cleaning, such as trips to the station to wash the mop, are no longer drawn. This also applies to the
+  saved last clean.
+- Long straight rows are drawn. Rows over 1.5 m were left out before.
+
 ## 2.0.1
 
 - Map requests that stall are repeated after 5 s, which shortens pauses of the live map when the Xiaomi cloud is slow.

@@ -11,5 +11,5 @@
   "issue_tracker": "https://github.com/ArnavVarshney/ha-xiaomi-live-map/issues",
   "loggers": ["custom_components.xiaomi_live_map"],
   "requirements": ["pycryptodome>=3.20.0", "vacuum-map-parser-xiaomi>=0.1.3"],
-  "version": "2.0.1"
+  "version": "2.0.2"
 }

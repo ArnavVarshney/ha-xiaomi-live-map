@@ -52,6 +52,13 @@ def test_build_payload() -> None:
     assert out["robot"] == {"x": points[-1]["x"], "y": points[-1]["y"], "yaw": 0.0}
 
 
+def test_points_without_a_type_count_as_cleaning() -> None:
+    decoded = make_map(path_points=5)
+    for point in decoded["paths"]["points"]:
+        del point["type"]
+    assert mapdata.build(decoded)["path"][2::4] == [1] * 5
+
+
 def test_grid_rev_follows_grid_only() -> None:
     a = mapdata.build(make_map(path_points=5))["base"]["grid_rev"]
     b = mapdata.build(make_map(path_points=50))["base"]["grid_rev"]

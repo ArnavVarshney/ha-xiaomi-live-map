@@ -18,6 +18,7 @@ paths drawn as it cleans. Tap rooms on the map and start a clean from the card.
 - **Live position and path.** While the robot cleans, its live map file is read every few seconds (3 s by default
   while a card is open). Only the new path points go to the browser, and the robot glides along them between updates.
 - **Vacuum and mop shown separately:** a thin line where it vacuumed and a wide translucent band where it mopped.
+  Drives without cleaning, such as trips to the station to wash the mop, are left out.
 - **Rooms** in Mi Home colours with name labels, plus carpets, virtual walls, no-go and no-mop zones, and the dock.
 - **Last clean.** When the robot docks, the finished path stays on the map with its time, even across restarts.
 - **Pick rooms and clean.** Tap rooms to select them, then tap **▶ Clean** twice. The card runs your script with the

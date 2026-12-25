@@ -97,9 +97,9 @@ def build(p: dict[str, Any]) -> dict[str, Any]:
     paths = p.get("paths")
     src = paths.get("points") if isinstance(paths, dict) else paths if isinstance(paths, list) else []
     raw_points = [q for q in src or [] if isinstance(q, dict)]
-    path: list[int] = []
+    path: list[int] = []  # type: 0 = driving without cleaning (the card leaves it out), 1 = cleaning
     for q in raw_points:
-        path += [q.get("x", 0), q.get("y", 0), q.get("type", 0), q.get("sweep_mop_mode", -1)]
+        path += [q.get("x", 0), q.get("y", 0), q.get("type", 1), q.get("sweep_mop_mode", -1)]
     return {"base": base, "grid": base64.b64encode(grid[: w * h]).decode(), "robot": robot, "path": path}
 
 

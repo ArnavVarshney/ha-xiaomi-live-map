@@ -4,6 +4,7 @@ const NS = "http://www.w3.org/2000/svg";
 const ROOM_COLORS = { 0: [176, 190, 210], 1: [142, 197, 252], 2: [250, 214, 128], 3: [129, 219, 196], 4: [247, 172, 188],
   5: [196, 181, 253], 6: [253, 186, 140] };
 const WALL = [74, 88, 110], CLUTTER = [140, 150, 165];
+const DRIVING = 0; // point type: on the way somewhere, not cleaning
 const CELL = 4; // canvas pixels per map cell
 
 const STYLE = `
@@ -58,12 +59,26 @@ function el(name, attrs, parent) {
   return e;
 }
 
+// Collects the vacuum line and mop band of a path, point by point. A line is drawn only between two points where the robot
+// was cleaning, so trips to the station and drives between spots stay off the map. Long steps are real: the robot reports
+// a straight row by its two ends.
+function tracer() {
+  let px = 0, py = 0, wasClean = false, wasMop = false, pen = false, penMop = false;
+  const t = { d: "", dMop: "", add(x, y, clean, mop) {
+    const line = clean && wasClean, band = line && mop && wasMop, from = "M" + px + " " + -py, to = "L" + x + " " + -y;
+    if (line) t.d += (pen ? "" : from) + to;
+    if (band) t.dMop += (penMop ? "" : from) + to;
+    px = x; py = y; wasClean = clean; wasMop = mop; pen = line; penMop = band;
+  } };
+  return t;
+}
+
 class XiaomiLiveMapCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this._n = 0; this._px = []; this._py = []; this._pm = [];
-    this._idx = 0; this._done = 0; this._dPath = ""; this._dMop = ""; this._pen = false; this._penMop = false;
+    this._n = 0; this._px = []; this._py = []; this._pc = []; this._pm = [];
+    this._idx = 0; this._done = 0; this._trace = tracer();
     this._pointers = new Map();
     this._selKey = "";
     this._localSel = new Set();
@@ -186,9 +201,9 @@ class XiaomiLiveMapCard extends HTMLElement {
         const u = this._unsub; this._unsub = null; if (u) u.then((f) => f && f()).catch(() => {}); this._subscribe(); return;
       }
       const first = this._first === undefined; this._first = false;
-      this._n = m.path_from; this._px.length = this._py.length = this._pm.length = this._n;
+      this._n = m.path_from; this._px.length = this._py.length = this._pc.length = this._pm.length = this._n;
       const p = m.path_pts || [];
-      for (let i = 0; i < p.length; i += 4) { this._px.push(p[i]); this._py.push(p[i + 1]); this._pm.push(this._mopModes.has(p[i + 3])); }
+      for (let i = 0; i < p.length; i += 4) { this._px.push(p[i]); this._py.push(p[i + 1]); this._pc.push(p[i + 2] !== DRIVING); this._pm.push(this._mopModes.has(p[i + 3])); }
       this._n = this._px.length;
       const jump = first || !this._active || this._n - 1 - this._idx > 150;
       if (m.path_from < this._done || this._showingLast) this._rebuildPath(jump); else if (jump) this._rebuildPath(true);
@@ -260,20 +275,13 @@ class XiaomiLiveMapCard extends HTMLElement {
   }
 
   _append(to) { // extend the drawn path up to point index `to` (inclusive)
-    for (let i = this._done; i <= to; i++) {
-      const x = this._px[i], y = -this._py[i];
-      const gap = i > 0 && Math.hypot(this._px[i] - this._px[i - 1], this._py[i] - this._py[i - 1]) > 1500;
-      this._dPath += (i === 0 || gap ? "M" : "L") + x + " " + y;
-      const mop = this._pm[i] && i > 0 && this._pm[i - 1] && !gap;
-      if (mop) this._dMop += (this._penMop ? "L" : "M" + this._px[i - 1] + " " + -this._py[i - 1] + "L") + x + " " + y;
-      this._penMop = mop;
-    }
+    for (let i = this._done; i <= to; i++) this._trace.add(this._px[i], this._py[i], this._pc[i], this._pm[i]);
     this._done = Math.max(this._done, to + 1);
-    this._path.setAttribute("d", this._dPath); this._mop.setAttribute("d", this._dMop);
+    this._path.setAttribute("d", this._trace.d); this._mop.setAttribute("d", this._trace.dMop);
   }
 
   _rebuildPath(jump) {
-    this._dPath = ""; this._dMop = ""; this._done = 0; this._penMop = false; this._showingLast = false;
+    this._trace = tracer(); this._done = 0; this._showingLast = false;
     this._gPath.classList.remove("last");
     if (jump) this._idx = Math.max(0, this._n - 1); else this._idx = Math.min(this._idx, Math.max(0, this._n - 1));
     if (this._n) this._append(Math.floor(this._idx)); else { this._path.setAttribute("d", ""); this._mop.setAttribute("d", ""); }
@@ -282,15 +290,9 @@ class XiaomiLiveMapCard extends HTMLElement {
   _showLastIfIdle() {
     const want = !this._active && this._n <= 2 && this._lastPath && this._lastPath.length >= 8;
     if (want && !this._showingLast) {
-      const p = this._lastPath; let d = "", dm = "", pen = false;
-      for (let i = 0; i < p.length; i += 4) {
-        const gap = i > 0 && Math.hypot(p[i] - p[i - 4], p[i + 1] - p[i - 3]) > 1500;
-        d += (i === 0 || gap ? "M" : "L") + p[i] + " " + -p[i + 1];
-        const mop = i > 0 && !gap && this._mopModes.has(p[i + 3]) && this._mopModes.has(p[i - 1]);
-        if (mop) dm += (pen ? "L" : "M" + p[i - 4] + " " + -p[i - 3] + "L") + p[i] + " " + -p[i + 1];
-        pen = mop;
-      }
-      this._path.setAttribute("d", d); this._mop.setAttribute("d", dm); this._gPath.classList.add("last"); this._showingLast = true;
+      const p = this._lastPath, t = tracer();
+      for (let i = 0; i < p.length; i += 4) t.add(p[i], p[i + 1], p[i + 2] !== DRIVING, this._mopModes.has(p[i + 3]));
+      this._path.setAttribute("d", t.d); this._mop.setAttribute("d", t.dMop); this._gPath.classList.add("last"); this._showingLast = true;
     } else if (!want && this._showingLast) this._rebuildPath(true);
     const any = this._showingLast || this._n > 2;
     this._legend.hidden = !any;
@@ -326,7 +328,7 @@ class XiaomiLiveMapCard extends HTMLElement {
       const dx = this._px[i + 1] - this._px[i], dy = this._py[i + 1] - this._py[i];
       if (dx * dx + dy * dy > 100) yaw = Math.atan2(dy, dx);
       this._lead.setAttribute("x1", this._px[i]); this._lead.setAttribute("y1", -this._py[i]); this._lead.setAttribute("x2", x); this._lead.setAttribute("y2", -y);
-      this._lead.style.display = "";
+      this._lead.style.display = this._pc[i] && this._pc[i + 1] ? "" : "none";
     } else {
       this._lead.style.display = "none";
       if (r) { x = r.x; y = r.y; yaw = r.yaw; } else if (n) { x = this._px[n - 1]; y = this._py[n - 1]; } else { this._bot.style.display = "none"; return; }

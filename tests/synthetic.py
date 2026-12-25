@@ -75,6 +75,15 @@ def _sweep(g: bytearray, room: int, mode: int, step: int = 4) -> list[dict[str, 
     return pts
 
 
+def _wash_trip(sweep: list[dict[str, int]]) -> list[dict[str, int]]:
+    """Halfway through a room, drive to the dock to wash the mop and come back (type 0 = driving)."""
+    half = len(sweep) // 2
+    dock = world(*DOCK)
+    leave, back = sweep[half - 1], sweep[half]
+    trip = [{**leave, "type": 0}, {**leave, "x": dock[0], "y": dock[1] + 150, "type": 0}, {**back, "type": 0}]
+    return [*sweep[:half], *trip, *sweep[half:]]
+
+
 def make_map(path_rooms: tuple[tuple[int, int], ...] = ((7, 1), (3, 3)), path_points: int | None = None) -> dict:
     """Decoded map file. `path_rooms` is (room id, sweep_mop_mode) cleaned in order; 1 = vacuum, 3 = vacuum and mop."""
     g = _grid()
@@ -85,7 +94,8 @@ def make_map(path_rooms: tuple[tuple[int, int], ...] = ((7, 1), (3, 3)), path_po
         if (door := TRANSIT.get(frozenset((previous, room)))) is not None:
             x, y = world(*door)
             path.append({"x": x, "y": y, "type": 0, "sweep_mop_mode": mode, "yaw": 0})
-        path += _sweep(g, room, mode)
+        sweep = _sweep(g, room, mode)
+        path += _wash_trip(sweep) if mode == 3 else sweep
         previous = room
     if path_points is not None:
         path = path[:path_points]
