@@ -1,6 +1,6 @@
 # Xiaomi Live Map for Home Assistant
 
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/docs/faq/custom_repositories)
+[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/default)
 [![Validate](https://github.com/ArnavVarshney/ha-xiaomi-live-map/actions/workflows/validate.yml/badge.svg)](https://github.com/ArnavVarshney/ha-xiaomi-live-map/actions/workflows/validate.yml)
 [![Tests](https://github.com/ArnavVarshney/ha-xiaomi-live-map/actions/workflows/tests.yml/badge.svg)](https://github.com/ArnavVarshney/ha-xiaomi-live-map/actions/workflows/tests.yml)
 
@@ -68,9 +68,11 @@ Map Extractor if you use it for nothing else.
 
 ### HACS (recommended)
 
-1. In HACS, open the menu ⋮ → **Custom repositories**.
-2. Add `https://github.com/ArnavVarshney/ha-xiaomi-live-map` with type **Integration**.
-3. Install **Xiaomi Live Map** and restart Home Assistant.
+1. In HACS, search for **Xiaomi Live Map**.
+2. Open it, select **Download**, then restart Home Assistant.
+
+If it doesn't show up in the search, open the menu ⋮ → **Custom repositories** and add
+`https://github.com/ArnavVarshney/ha-xiaomi-live-map` with type **Integration**.
 
 ### Manual
 
