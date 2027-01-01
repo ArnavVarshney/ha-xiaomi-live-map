@@ -37,7 +37,7 @@ REQUEST_TIMEOUT = ClientTimeout(total=15)
 MAP_TIMEOUTS = (ClientTimeout(total=5), ClientTimeout(total=5), REQUEST_TIMEOUT)
 QR_TIMEOUT = ClientTimeout(total=300)  # Xiaomi keeps a QR code valid for 300 s
 
-# The API reports a dead session with HTTP 401/403, or with HTTP 200 and one of these messages.
+# The API reports a dead session with HTTP 401/403, or with HTTP 200 or 426 and one of these messages.
 AUTH_MESSAGES = ("servicetoken_expired", "auth err", "invalid signature")
 
 
@@ -342,9 +342,12 @@ class XiaomiCloud:
         )
         if response.status in (401, 403):
             raise _TokenRejectedError
+        text = body.decode(errors="replace")
+        if response.status == 426 and any(m in text.lower() for m in AUTH_MESSAGES):
+            raise _TokenRejectedError  # this answer is plain JSON
         if response.status != 200:
             raise CloudError(f"The Xiaomi cloud answered with HTTP {response.status}")
-        answer = decode_response(body.decode(errors="replace"), session.ssecurity, nonce)
+        answer = decode_response(text, session.ssecurity, nonce)
         message = str(answer.get("message") or "")
         if any(m in message.lower() for m in AUTH_MESSAGES):
             raise _TokenRejectedError

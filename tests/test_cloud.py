@@ -104,7 +104,7 @@ class FakeXiaomi:
         url = "https://account.xiaomi.com/x?serviceParam=param"
         return self.account({"code": 70016, "qs": "qs", "callback": "cb", "_sign": "sign", "location": url})
 
-    def api(self, request: web.Request, host: str, path: str) -> web.Response:
+    def api(self, request: web.Request, host: str, path: str) -> web.Response:  # noqa: PLR0911
         query = dict(request.query)
         key = _signed_nonce(SESSION["ssecurity"], query["_nonce"])
         signed = {k: query[k] for k in ("data", "rc4_hash__")}
@@ -120,6 +120,10 @@ class FakeXiaomi:
             expired = {"code": 0, "message": "SERVICETOKEN_EXPIRED"}
             if self.expired_reply == "plain":
                 return web.Response(text=json.dumps(expired))
+            if self.expired_reply == "426":
+                return web.Response(text=json.dumps(expired), status=426)
+            if self.expired_reply == "other 426":
+                return web.Response(text="<html>Upgrade Required</html>", status=426)
             return encrypted(expired) if self.expired_reply == "encrypted" else web.Response(status=401)
         self.api_calls.append((host, path, data))
         if path == "/v2/homeroom/gethome":
@@ -198,7 +202,7 @@ async def test_qr_login_refused(http: LocalHttp, xiaomi: FakeXiaomi) -> None:
         await cloud.finish_qr_login(code)
 
 
-@pytest.mark.parametrize("reply", ["plain", "encrypted", "401"])
+@pytest.mark.parametrize("reply", ["plain", "encrypted", "401", "426"])
 async def test_dead_token_is_renewed_and_saved(http: LocalHttp, xiaomi: FakeXiaomi, reply: str) -> None:
     xiaomi.expired_reply = reply
     saved: list[Session] = []
@@ -210,6 +214,14 @@ async def test_dead_token_is_renewed_and_saved(http: LocalHttp, xiaomi: FakeXiao
     # The next one needs no renewal.
     await cloud.get_map(Robot(**ROBOT), "0")
     assert xiaomi.renewals == 1
+
+
+async def test_other_426_is_temporary(http: LocalHttp, xiaomi: FakeXiaomi) -> None:
+    xiaomi.expired_reply = "other 426"
+    with pytest.raises(CloudError, match="HTTP 426") as err:
+        await _client(http).get_map(Robot(**ROBOT), "0")
+    assert not isinstance(err.value, AuthError)
+    assert xiaomi.renewals == 0
 
 
 async def test_parallel_requests_renew_once(http: LocalHttp, xiaomi: FakeXiaomi) -> None:
