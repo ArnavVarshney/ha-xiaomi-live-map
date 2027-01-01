@@ -19,7 +19,7 @@ from homeassistant.loader import async_get_integration
 import voluptuous as vol
 
 from .const import CARD_URL, CONF_SESSION, DOMAIN
-from .manager import LiveMap
+from .manager import LiveMap, last_clean_store
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -59,8 +59,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveMapConfigEntry) -> b
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: LiveMapConfigEntry) -> bool:
-    entry.runtime_data.close_subscribers()
+    await entry.runtime_data.async_stop()
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: LiveMapConfigEntry) -> None:
+    """Delete the saved last clean."""
+    await last_clean_store(hass, entry).async_remove()
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe", vol.Optional("entry_id"): str})

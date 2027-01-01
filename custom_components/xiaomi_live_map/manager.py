@@ -45,6 +45,10 @@ _LOGGER = logging.getLogger(__name__)
 type Subscriber = Callable[[dict[str, Any]], None]
 
 
+def last_clean_store(hass: HomeAssistant, entry: ConfigEntry) -> Store[dict[str, Any]]:
+    return Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
+
+
 class LiveMap:
     """State of one robot's map. Sends a full snapshot to new subscribers, then only what changed."""
 
@@ -72,7 +76,7 @@ class LiveMap:
         self._wake = asyncio.Event()
         self._active_until = 0.0
         self._sent_active: bool | None = None
-        self._store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
+        self._store = last_clean_store(hass, entry)
 
     async def async_start(self) -> None:
         stored = await self._store.async_load() or {}
@@ -82,6 +86,15 @@ class LiveMap:
         if watch:
             self.entry.async_on_unload(async_track_state_change_event(self.hass, watch, self._state_changed))
         self.entry.async_create_background_task(self.hass, self._loop(), f"{DOMAIN} poll {self.entry.title}")
+
+    def _last_clean(self) -> dict[str, Any]:
+        return {"last_path": self.last_path, "last_ts": self.last_ts}
+
+    async def async_stop(self) -> None:
+        """Close the cards' subscriptions and write a last clean that still waits to be saved."""
+        self.close_subscribers()
+        if self.last_path:
+            await self._store.async_save(self._last_clean())
 
     @callback
     def _save_session(self, session: Session) -> None:
@@ -209,7 +222,7 @@ class LiveMap:
             # A new job (or docking) reset the path: keep the finished one as "last clean".
             self.last_path, self.last_ts = old, time.time()
             msg["last_path"], msg["last_ts"] = self.last_path, self.last_ts
-            self._store.async_delay_save(lambda: {"last_path": self.last_path, "last_ts": self.last_ts}, 5)
+            self._store.async_delay_save(self._last_clean, 5)
         if self.base != new["base"]:
             grid_changed = not self.base or self.base["grid_rev"] != new["base"]["grid_rev"]
             self.base = msg["base"] = new["base"]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 import json
+from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntryState
@@ -194,6 +195,34 @@ async def test_reload_closes_subscription(
     assert await hass.config_entries.async_reload(live_entry.entry_id)
     await hass.async_block_till_done()
     assert (await client.receive_json())["event"] == {"closed": True}
+
+
+async def test_removal_deletes_the_saved_clean(  # noqa: PLR0917
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    live_entry: MockConfigEntry,
+    vacuum: FakeMaps,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    key = f"{DOMAIN}.{live_entry.entry_id}"
+    vacuum.set_map(make_map(path_points=200))
+    await _setup(hass, live_entry)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": f"{DOMAIN}/subscribe"})
+    await client.receive_json()
+    await client.receive_json()
+    vacuum.set_map(make_map(path_points=1))
+    await _poll(hass, freezer)
+    assert (await client.receive_json())["event"]["last_path"]
+    assert key not in hass_storage  # the save is still pending
+    assert await hass.config_entries.async_reload(live_entry.entry_id)
+    assert len(hass_storage[key]["data"]["last_path"]) == 200 * 4
+    assert len(live_entry.runtime_data.last_path) == 200 * 4
+
+    await hass.config_entries.async_remove(live_entry.entry_id)
+    await _poll(hass, freezer)
+    assert key not in hass_storage
 
 
 async def test_subscribe_without_entry(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
