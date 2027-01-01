@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.3
+
+- The map no longer stays on "HTTP 426" when Xiaomi drops the session: the integration now renews it.
+- Removing the integration also deletes the saved last clean.
+
 ## 2.0.2
 
 - Drives without cleaning, such as trips to the station to wash the mop, are no longer drawn. This also applies to the
